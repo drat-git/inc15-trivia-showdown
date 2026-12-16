@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:html_unescape/html_unescape.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
@@ -12,7 +15,11 @@ class TriviaShowdownApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'API-to-Cloud Trivia Showdown',
-      theme: ThemeData(primarySwatch: Colors.deepOrange),
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
+        scaffoldBackgroundColor: const Color(0xfff6f4fc),
+      ),
       home: const TriviaShowdownScreen(),
     );
   }
@@ -32,14 +39,21 @@ class Question {
     var correct = json['correct_answer'] as String;
     var allOptions = [...incorrect, correct];
     allOptions.shuffle();
-    String clean(String val) => val
-        .replaceAll('&quot;', '"')
-        .replaceAll('&#039;', "'")
-        .replaceAll('&amp;', '&');
+    final decoder = HtmlUnescape();
+    final prompt = decoder.convert(json['question'] as String).trim();
+    final options = allOptions
+        .map((opt) => decoder.convert(opt).trim())
+        .toList();
+    if (prompt.isEmpty ||
+        options.length != 4 ||
+        options.contains('') ||
+        options.toSet().length != 4) {
+      throw const FormatException('Incomplete question');
+    }
     return Question(
-      questionText: clean(json['question']),
-      correctAnswer: clean(correct),
-      options: allOptions.map(clean).toList(),
+      questionText: prompt,
+      correctAnswer: decoder.convert(correct).trim(),
+      options: options,
     );
   }
 }
@@ -74,44 +88,49 @@ class _TriviaShowdownScreenState extends State<TriviaShowdownScreen> {
         'https://opentdb.com/api.php?amount=5&category=9&difficulty=easy&type=multiple',
       );
       final response = await http.get(uri).timeout(const Duration(seconds: 10));
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        if (data['response_code'] == 0) {
-          final results = data['results'] as List;
-          if (!mounted || roundId != _roundId) return;
-          if (results.isEmpty) {
-            setState(() {
-              _error = 'No trivia questions were returned. Please try again.';
-              _isLoading = false;
-            });
-            return;
-          }
-          setState(() {
-            _questions = results.map((q) => Question.fromJson(q)).toList();
-            _isLoading = false;
-          });
-        } else {
-          if (!mounted || roundId != _roundId) return;
-          setState(() {
-            _error =
-                'Trivia API returned response code ${data['response_code']}. Please try again.';
-            _isLoading = false;
-          });
-        }
-      } else {
-        if (!mounted || roundId != _roundId) return;
-        setState(() {
-          _error = 'Server error: ${response.statusCode}';
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
       if (!mounted || roundId != _roundId) return;
+      if (response.statusCode == 429) {
+        _showError('Please wait five seconds before trying again.');
+        return;
+      }
+      if (response.statusCode != 200) {
+        _showError('Trivia server error (${response.statusCode}). Try again.');
+        return;
+      }
+      final data = json.decode(utf8.decode(response.bodyBytes));
+      if (data['response_code'] != 0) {
+        _showError(
+          'Trivia API returned code ${data['response_code']}. Please try again.',
+        );
+        return;
+      }
+      final results = data['results'] as List;
+      if (results.length != 5) {
+        _showError('We need five questions to play. Please try again.');
+        return;
+      }
+      final questions = results.map((q) => Question.fromJson(q)).toList();
       setState(() {
-        _error = 'Connection failed: $e';
+        _questions = questions;
         _isLoading = false;
       });
+    } on TimeoutException {
+      _showError('The request timed out. Please try again.');
+    } on http.ClientException {
+      _showError(
+        'Could not reach Open Trivia DB. Check your connection and try again.',
+      );
+    } catch (e) {
+      _showError('Could not read the questions. Please try again.');
     }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    setState(() {
+      _error = message;
+      _isLoading = false;
+    });
   }
 
   void _answerQuestion(String option) {
@@ -126,6 +145,7 @@ class _TriviaShowdownScreenState extends State<TriviaShowdownScreen> {
   }
 
   void _nextQuestion() {
+    if (!_answered || _currentIndex >= _questions.length) return;
     setState(() {
       if (_currentIndex < _questions.length - 1) {
         _currentIndex++;
@@ -159,6 +179,7 @@ class _TriviaShowdownScreenState extends State<TriviaShowdownScreen> {
   void _restart() {
     _roundId++;
     setState(() {
+      _error = '';
       _isLoading = true;
       _currentIndex = 0;
       _score = 0;
@@ -173,17 +194,42 @@ class _TriviaShowdownScreenState extends State<TriviaShowdownScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Cloud Trivia Showdown: API Edition')),
+      appBar: AppBar(
+        backgroundColor: Colors.deepPurple,
+        foregroundColor: Colors.white,
+        title: const Text('Trivia Showdown'),
+        actions: [
+          if (!_isLoading && _error.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 18),
+              child: Text(
+                'Score: $_score / 5',
+                style: const TextStyle(fontSize: 16),
+              ),
+            ),
+        ],
+      ),
       body: Padding(
         padding: const EdgeInsets.all(20.0),
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
             : _error.isNotEmpty
             ? Center(
-                child: Text(
-                  _error,
-                  style: const TextStyle(color: Colors.red, fontSize: 16),
-                  textAlign: TextAlign.center,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _error,
+                      style: const TextStyle(color: Colors.red, fontSize: 16),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: _restart,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Try Again'),
+                    ),
+                  ],
                 ),
               )
             : _currentIndex >= _questions.length
@@ -207,7 +253,7 @@ class _TriviaShowdownScreenState extends State<TriviaShowdownScreen> {
                     if (!_isSynced)
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.deepOrange,
+                          backgroundColor: Colors.deepPurple,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 24,
@@ -239,30 +285,33 @@ class _TriviaShowdownScreenState extends State<TriviaShowdownScreen> {
                   ],
                 ),
               )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+            : ListView(
                 children: [
                   LinearProgressIndicator(
                     value: (_currentIndex + 1) / _questions.length,
-                    backgroundColor: Colors.orange.shade100,
-                    color: Colors.deepOrange,
+                    backgroundColor: Colors.deepPurple.shade100,
+                    color: Colors.deepPurple,
                   ),
                   const SizedBox(height: 16),
                   Text(
                     'Question ${_currentIndex + 1} of ${_questions.length}',
                     style: const TextStyle(
-                      color: Colors.grey,
+                      color: Colors.deepPurple,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
                   const SizedBox(height: 12),
                   Card(
-                    elevation: 4,
+                    elevation: 1,
+                    color: Colors.white,
                     child: Padding(
                       padding: const EdgeInsets.all(20.0),
                       child: Text(
                         _questions[_currentIndex].questionText,
-                        style: const TextStyle(fontSize: 18),
+                        style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
@@ -282,20 +331,36 @@ class _TriviaShowdownScreenState extends State<TriviaShowdownScreen> {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: btnColor,
                           foregroundColor: Colors.black87,
-                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 16,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                         ),
                         onPressed: () => _answerQuestion(opt),
-                        child: Text(opt, style: const TextStyle(fontSize: 16)),
+                        child: Text(
+                          opt,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 16),
+                        ),
                       ),
                     );
                   }),
-                  const Spacer(),
+                  const SizedBox(height: 8),
                   if (_answered)
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.deepOrange,
+                        backgroundColor: Colors.deepPurple,
                         foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 16,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
                       ),
                       onPressed: _nextQuestion,
                       child: Text(
