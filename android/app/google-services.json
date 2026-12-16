@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "43817259922",
+    "project_id": "dr-inc15-trivia-4360",
+    "storage_bucket": "dr-inc15-trivia-4360.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:43817259922:android:2f39a7ee437b110c5a674b",
+        "android_client_info": {
+          "package_name": "edu.gsu.darsh.trivia_showdown"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDVtawNADy9UD8sTMiR_E2b_atTfOZi-WU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

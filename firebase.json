@@ -1,0 +1,32 @@
+{
+  "auth": {
+    "providers": {
+      "anonymous": true
+    }
+  },
+  "firestore": {
+    "database": "(default)",
+    "location": "us-east1",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "dr-inc15-trivia-4360",
+          "appId": "1:43817259922:android:2f39a7ee437b110c5a674b",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "dr-inc15-trivia-4360",
+          "configurations": {
+            "android": "1:43817259922:android:2f39a7ee437b110c5a674b"
+          }
+        }
+      }
+    }
+  }
+}
