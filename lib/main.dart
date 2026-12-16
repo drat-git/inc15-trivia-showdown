@@ -1,11 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:html_unescape/html_unescape.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:html_unescape/html_unescape.dart';
 import 'package:http/http.dart' as http;
 
-void main() {
+import 'firebase_options.dart';
+import 'score_service.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   runApp(const TriviaShowdownApp());
 }
 
@@ -75,6 +82,11 @@ class _TriviaShowdownScreenState extends State<TriviaShowdownScreen> {
   bool _isSynced = false;
   bool _isSyncing = false;
   int _roundId = 0;
+  final _scoreService = ScoreService();
+  String _scoreId = '';
+  String _receipt = '';
+  String _syncError = '';
+
   @override
   void initState() {
     super.initState();
@@ -161,25 +173,39 @@ class _TriviaShowdownScreenState extends State<TriviaShowdownScreen> {
     if (_isSyncing || _isSynced) return;
     final roundId = _roundId;
     setState(() {
+      _syncError = '';
       _isSyncing = true;
     });
-    await Future.delayed(const Duration(seconds: 1));
-    if (!mounted || roundId != _roundId) return;
-    setState(() {
-      _isSyncing = false;
-      _isSynced = true;
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Simulated sync complete; no backend request was sent.'),
-      ),
-    );
+    try {
+      if (_scoreId.isEmpty) {
+        _scoreId = FirebaseFirestore.instance.collection('scores').doc().id;
+      }
+      final receipt = await _scoreService
+          .saveScore(_scoreId, _score, _questions.length)
+          .timeout(const Duration(seconds: 20));
+      if (!mounted || roundId != _roundId) return;
+      setState(() {
+        _isSyncing = false;
+        _isSynced = true;
+        _receipt = receipt;
+      });
+    } catch (e) {
+      if (!mounted || roundId != _roundId) return;
+      setState(() {
+        _isSyncing = false;
+        _syncError =
+            'Could not confirm the score. Check your connection and try again.';
+      });
+    }
   }
 
   void _restart() {
     _roundId++;
     setState(() {
       _error = '';
+      _scoreId = '';
+      _receipt = '';
+      _syncError = '';
       _isLoading = true;
       _currentIndex = 0;
       _score = 0;
@@ -234,55 +260,83 @@ class _TriviaShowdownScreenState extends State<TriviaShowdownScreen> {
               )
             : _currentIndex >= _questions.length
             ? Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Text(
-                      'Showdown Complete!',
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      const Icon(
+                        Icons.emoji_events,
+                        color: Colors.deepOrange,
+                        size: 58,
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Final Score: $_score / ${_questions.length}',
-                      style: const TextStyle(fontSize: 18),
-                    ),
-                    const SizedBox(height: 24),
-                    if (!_isSynced)
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.deepPurple,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 24,
-                            vertical: 12,
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Showdown Complete!',
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Final Score: $_score / ${_questions.length}',
+                        style: const TextStyle(fontSize: 18),
+                      ),
+                      const SizedBox(height: 24),
+                      Text(
+                        'Payload: score = $_score, total = ${_questions.length}',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      if (_syncError.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Text(
+                            _syncError,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Colors.red),
                           ),
                         ),
-                        onPressed: _isSyncing ? null : _syncScoreToCloud,
-                        icon: const Icon(Icons.cloud_upload),
-                        label: Text(
-                          _isSyncing
-                              ? 'Simulating sync...'
-                              : 'Simulate Score Sync',
+                      if (!_isSynced)
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.deepPurple,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 24,
+                              vertical: 12,
+                            ),
+                          ),
+                          onPressed: _isSyncing ? null : _syncScoreToCloud,
+                          icon: const Icon(Icons.cloud_upload),
+                          label: Text(
+                            _isSyncing
+                                ? 'Syncing...'
+                                : 'Sync Score to Leaderboard',
+                          ),
+                        )
+                      else ...[
+                        const Text(
+                          'Firestore confirmed the score',
+                          style: TextStyle(
+                            color: Colors.green,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
                         ),
-                      )
-                    else
-                      const Text(
-                        '✓ Sync Simulation Complete',
-                        style: TextStyle(
-                          color: Colors.green,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
+                        const SizedBox(height: 8),
+                        Text(
+                          _receipt,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(height: 1.6),
                         ),
+                      ],
+                      const SizedBox(height: 16),
+                      TextButton(
+                        onPressed: _isSyncing ? null : _restart,
+                        child: const Text('Play Again'),
                       ),
-                    const SizedBox(height: 16),
-                    TextButton(
-                      onPressed: _restart,
-                      child: const Text('Play Again'),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               )
             : ListView(
